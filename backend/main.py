@@ -1,15 +1,19 @@
 
+import os
+import requests
+import traceback
+
+from datetime import datetime
+from typing import List, Optional
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from pydantic import ValidationError
-from typing import List, Optional
-from datetime import datetime
-import requests
-import traceback
 
-from database import get_db
+from database import get_db, engine, Base
+from seed_demo_data import seed_demo_data
 from models import Invoice, AuditLog
 from schemas import (
     InvoiceHistoryResponse,
@@ -29,16 +33,37 @@ app = FastAPI(
 # ---------------------------------
 # CORS CONFIGURATION
 # ---------------------------------
+
+# Read allowed frontend URLs from environment variables.
+# Localhost remains available for local development.
+
+frontend_origins = os.getenv(
+    "FRONTEND_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173"
+)
+
+allowed_origins = [
+    origin.strip()
+    for origin in frontend_origins.split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ---------------------------------
+# DATABASE INITIALIZATION
+# ---------------------------------
+
+@app.on_event("startup")
+def initialize_database():
+    Base.metadata.create_all(bind=engine)
+    seed_demo_data()
 
 
 @app.get("/")
@@ -57,6 +82,7 @@ def health():
 # ---------------------------------
 # UPLOAD AND PROCESS INVOICE
 # ---------------------------------
+
 @app.post("/invoices/upload")
 async def upload_invoice(
     file: UploadFile = File(...),
@@ -83,7 +109,7 @@ async def upload_invoice(
         traceback.print_exc()
         raise HTTPException(
             status_code=503,
-            detail=f"Ollama communication error: {str(error)}"
+            detail=f"AI service communication error: {str(error)}"
         )
 
     except ValidationError as error:
@@ -108,6 +134,7 @@ async def upload_invoice(
 # ---------------------------------
 # GET ALL INVOICES
 # ---------------------------------
+
 @app.get(
     "/invoices",
     response_model=List[InvoiceHistoryResponse]
@@ -137,6 +164,7 @@ def get_all_invoices(
 # ---------------------------------
 # GET INVOICES REQUIRING MANUAL REVIEW
 # ---------------------------------
+
 @app.get(
     "/invoices/review",
     response_model=List[InvoiceHistoryResponse]
@@ -153,6 +181,7 @@ def get_pending_reviews(db: Session = Depends(get_db)):
 # ---------------------------------
 # REVIEW AND APPROVE / REJECT INVOICE
 # ---------------------------------
+
 @app.patch(
     "/invoices/{invoice_id}/review",
     response_model=InvoiceHistoryResponse
@@ -225,6 +254,7 @@ def review_invoice(
 # ---------------------------------
 # GET ALL AUDIT LOGS
 # ---------------------------------
+
 @app.get(
     "/audit-logs",
     response_model=List[AuditLogResponse]
@@ -260,6 +290,7 @@ def get_all_audit_logs(
 # ---------------------------------
 # GET INVOICE BY ID
 # ---------------------------------
+
 @app.get(
     "/invoices/{invoice_id}",
     response_model=InvoiceHistoryResponse
@@ -286,6 +317,7 @@ def get_invoice_by_id(
 # ---------------------------------
 # GET AUDIT HISTORY FOR AN INVOICE
 # ---------------------------------
+
 @app.get(
     "/invoices/{invoice_id}/audit",
     response_model=List[AuditLogResponse]

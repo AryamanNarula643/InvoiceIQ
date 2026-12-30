@@ -1,15 +1,18 @@
 
 import io
+import os
+
 import pymupdf
 import pytesseract
-
 from PIL import Image
 
 
-# Configure the Tesseract executable on Windows
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
+# Windows: Set TESSERACT_CMD to the executable path if required.
+# Linux/Render: Tesseract is discovered automatically through PATH.
+tesseract_cmd = os.getenv("TESSERACT_CMD")
+
+if tesseract_cmd:
+    pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
 
 def extract_text_using_ocr(contents: bytes):
@@ -24,42 +27,36 @@ def extract_text_using_ocr(contents: bytes):
         page_count: Total number of pages.
     """
 
-    pdf_document = pymupdf.open(
-        stream=contents,
-        filetype="pdf"
-    )
-
     extracted_text = ""
 
-    # Render PDF pages at 2x resolution for better OCR accuracy
-    matrix = pymupdf.Matrix(2, 2)
+    # Open the PDF safely and close it automatically.
+    with pymupdf.open(stream=contents, filetype="pdf") as pdf_document:
 
-    for page_number, page in enumerate(pdf_document):
+        # Render PDF pages at 2x resolution for better OCR accuracy.
+        matrix = pymupdf.Matrix(2, 2)
 
-        pixmap = page.get_pixmap(
-            matrix=matrix,
-            alpha=False
-        )
+        page_count = len(pdf_document)
 
-        image_bytes = pixmap.tobytes("png")
+        for page_number, page in enumerate(pdf_document):
 
-        image = Image.open(
-            io.BytesIO(image_bytes)
-        )
+            pixmap = page.get_pixmap(
+                matrix=matrix,
+                alpha=False
+            )
 
-        page_text = pytesseract.image_to_string(
-            image,
-            lang="eng"
-        )
+            image_bytes = pixmap.tobytes("png")
 
-        extracted_text += (
-            f"\n--- Page {page_number + 1} ---\n"
-            + page_text
-            + "\n"
-        )
+            with Image.open(io.BytesIO(image_bytes)) as image:
 
-    page_count = len(pdf_document)
+                page_text = pytesseract.image_to_string(
+                    image,
+                    lang="eng"
+                )
 
-    pdf_document.close()
+            extracted_text += (
+                f"\n--- Page {page_number + 1} ---\n"
+                + page_text
+                + "\n"
+            )
 
     return extracted_text, page_count
