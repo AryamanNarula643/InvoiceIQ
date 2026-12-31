@@ -1,7 +1,7 @@
 
 import { useState, useEffect } from 'react'
 import './App.css'
-import { getInvoices, getPendingReviews, getAuditLogs, getInvoiceAudit, reviewInvoice, uploadInvoice } from './api'
+import { getInvoices, getPendingReviews, getAuditLogs, getInvoiceAudit, reviewInvoice, uploadInvoice, deleteInvoice, resetInvoices } from './api'
 
 const navigation = [
   { name: 'Overview', icon: '▦' },
@@ -12,6 +12,8 @@ const navigation = [
 ]
 
 function App() {
+  const [userName, setUserName] = useState(() => localStorage.getItem('invoiceiq_user') || '')
+  const [loginName, setLoginName] = useState('')
   const [activePage, setActivePage] = useState('Overview')
   const [theme, setTheme] = useState('dark')
   const [selectedInvoice, setSelectedInvoice] = useState(null)
@@ -98,6 +100,53 @@ function App() {
     } finally {
       setUploadLoading(false)
     }
+  }
+
+
+  async function handleDeleteInvoice(invoice) {
+    const confirmed = window.confirm(`Delete invoice ${invoice.invoice_number} and its audit history? This cannot be undone.`)
+    if (!confirmed) return
+    try {
+      await deleteInvoice(invoice.id)
+      if (selectedInvoice?.id === invoice.id) {
+        setSelectedInvoice(null)
+        setSelectedInvoiceAudit([])
+      }
+      await Promise.all([loadInvoices(), loadPendingReviews(), loadAuditLogs()])
+    } catch (err) {
+      window.alert(err.message || 'Unable to delete invoice.')
+    }
+  }
+
+  async function handleResetInvoices() {
+    const confirmed = window.confirm('Reset the demo? This permanently deletes ALL invoices and ALL audit logs, including rejected upload attempts. Vendor and purchase-order records will remain.')
+    if (!confirmed) return
+    try {
+      const result = await resetInvoices()
+      setSelectedInvoice(null)
+      setSelectedInvoiceAudit([])
+      setPendingReviews([])
+      setAuditLogs([])
+      setUploadResult(null)
+      await Promise.all([loadInvoices(), loadPendingReviews(), loadAuditLogs()])
+      window.alert(`Demo reset complete. ${result.deleted_invoices} invoice(s) deleted.`)
+    } catch (err) {
+      window.alert(err.message || 'Unable to reset invoice data.')
+    }
+  }
+
+  function handleLogin(event) {
+    event.preventDefault()
+    const name = loginName.trim()
+    if (!name) return
+    localStorage.setItem('invoiceiq_user', name)
+    setUserName(name)
+  }
+
+  function handleLogout() {
+    localStorage.removeItem('invoiceiq_user')
+    setUserName('')
+    setLoginName('')
   }
 
   // Fetch invoice records when the app starts
@@ -249,6 +298,25 @@ function App() {
       .join(' ')
   }
 
+  if (!userName) {
+    return (
+      <div className={`app-shell ${theme === 'light' ? 'light-mode' : ''}`}>
+        <main className="main-content" style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: '24px' }}>
+          <form className="content-card" onSubmit={handleLogin} style={{ width: 'min(420px, 100%)', boxSizing: 'border-box' }}>
+            <div className="brand-icon" style={{ marginBottom: '20px' }}>IQ</div>
+            <p className="eyebrow">ACCOUNTS PAYABLE MANAGEMENT</p>
+            <h1>Welcome to InvoiceIQ</h1>
+            <p className="subtitle">Enter your name to access the demo workspace.</p>
+            <label htmlFor="login-name">Your name</label>
+            <input id="login-name" value={loginName} onChange={event => setLoginName(event.target.value)} placeholder="Enter your name" required maxLength={60} style={{ display: 'block', width: '100%', boxSizing: 'border-box', margin: '10px 0 18px', padding: '12px', borderRadius: '8px' }} />
+            <button className="primary-button" type="submit" disabled={!loginName.trim()}>Enter workspace</button>
+            <p style={{ fontSize: '12px', marginTop: '18px' }}>Demo access is open. Name entry is not password-based security.</p>
+          </form>
+        </main>
+      </div>
+    )
+  }
+
   return (
     <div
       className={`app-shell ${theme === 'light' ? 'light-mode' : ''}`}
@@ -290,10 +358,10 @@ function App() {
           </div>
 
           <div className="profile">
-            <div className="avatar">AN</div>
+            <div className="avatar">{userName.slice(0, 2).toUpperCase()}</div>
             <div>
-              <strong>Administrator</strong>
-              <small>Finance Operations</small>
+              <strong>{userName}</strong>
+              <small>Administrator access</small>
             </div>
           </div>
         </div>
@@ -312,7 +380,8 @@ function App() {
             </button>
 
             <span className="environment">DEMO ENVIRONMENT</span>
-            <div className="avatar">AN</div>
+            <div className="avatar">{userName.slice(0, 2).toUpperCase()}</div>
+            <button className="secondary-button" onClick={handleLogout}>Log out</button>
           </div>
         </header>
 
@@ -562,12 +631,10 @@ function App() {
                           <h2>Invoice Records</h2>
                           <p>{invoices.length} invoices found in the database</p>
                         </div>
-                        <button
-                          className="secondary-button"
-                          onClick={loadInvoices}
-                        >
-                          Refresh
-                        </button>
+                        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                          <button className="secondary-button" onClick={() => Promise.all([loadInvoices(), loadPendingReviews(), loadAuditLogs()])}>Refresh</button>
+                          <button className="secondary-button" onClick={handleResetInvoices} disabled={loading}>Reset All Invoices</button>
+                        </div>
                       </div>
 
                       <div className="table-wrapper">
@@ -611,6 +678,7 @@ function App() {
                                   >
                                     View Details
                                   </button>
+                                  <button className="secondary-button" style={{ marginLeft: '8px' }} onClick={() => handleDeleteInvoice(invoice)}>Delete</button>
                                 </td>
                               </tr>
                             ))}

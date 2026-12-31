@@ -288,6 +288,58 @@ def get_all_audit_logs(
 
 
 # ---------------------------------
+# DELETE A SINGLE INVOICE
+# ---------------------------------
+
+@app.delete("/invoices/{invoice_id}")
+def delete_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+
+    if invoice is None:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    try:
+        # Remove dependent audit records before deleting the invoice.
+        db.query(AuditLog).filter(AuditLog.invoice_id == invoice_id).delete(
+            synchronize_session=False
+        )
+        db.delete(invoice)
+        db.commit()
+    except Exception:
+        db.rollback()
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail="Failed to delete invoice")
+
+    return {"message": f"Invoice {invoice_id} and its audit history were deleted."}
+
+
+# ---------------------------------
+# RESET ALL INVOICES FOR A FRESH DEMO
+# ---------------------------------
+
+@app.delete("/invoices")
+def reset_all_invoices(db: Session = Depends(get_db)):
+    try:
+        # Clear all audit events, including rejected attempts without an invoice row,
+        # so the next demo starts with a clean invoice and audit history.
+        db.query(AuditLog).delete(synchronize_session=False)
+        deleted_count = db.query(Invoice).delete(synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail="Failed to reset invoice data")
+
+    return {
+        "message": "Invoice records and audit history were cleared.",
+        "deleted_invoices": deleted_count
+    }
+
+
+# ---------------------------------
 # GET INVOICE BY ID
 # ---------------------------------
 
