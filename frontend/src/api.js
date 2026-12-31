@@ -71,3 +71,18 @@ export function getAuditLogs() {
 export function getInvoiceAudit(invoiceId) {
   return apiRequest(`/invoices/${invoiceId}/audit`)
 }
+
+ 
+// Delete one invoice and its associated audit history.
+export function deleteInvoice(invoiceId) {
+  return apiRequest(`/invoices/${invoiceId}`, {
+    method: 'DELETE',
+  })
+}
+
+// Clear all invoice records and audit history for a fresh demo.
+export function resetInvoices() {
+  return apiRequest('/invoices', {
+    method: 'DELETE',
+  })
+}
