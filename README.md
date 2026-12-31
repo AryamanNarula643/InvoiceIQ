@@ -31,6 +31,14 @@ The project is designed to demonstrate an end-to-end accounts-payable workflow: 
 
 ---
 
+## Business problem and AP use case
+
+Accounts Payable (AP) is the business function responsible for managing amounts a company owes to vendors and suppliers. AP teams receive invoices as PDFs, scans, and email attachments. They must identify the vendor, read invoice details, match the invoice to an authorised purchase order, verify amounts, detect duplicate submissions, decide whether the invoice can proceed, and retain evidence for audit and payment processing. Manual processing is time-consuming and can lead to duplicate payments, missed discrepancies, or invoices from unknown or inactive vendors being processed incorrectly.
+
+InvoiceIQ automates initial document extraction and validation, then routes uncertain cases to a human reviewer. It supports AP decision-making; it does not transfer money or execute vendor payments.
+
+**Business terminology:** An invoice is a vendor's request for payment; a purchase order (PO) is the buyer's authorisation for a purchase; a vendor is a registered supplier; and manual review is a human investigation when automated checks cannot safely determine the outcome.
+
 ## Overview
 
 InvoiceIQ provides a small, explainable AP automation workflow. A user uploads a PDF invoice through the React interface. The FastAPI backend extracts the document text, uses an AI model to identify invoice fields, validates the extracted data against business records, and returns a decision with the checks and reason.
@@ -174,7 +182,7 @@ Dashboard / Manual Review / Audit Logs
 | Database | SQLite by default | Stores vendors, purchase orders, invoices, and audit logs |
 | HTTP client | Requests | Calls the configured AI service |
 
-The default hosted model configured in the code is `openai/gpt-oss-20b` through Groq. If `GROQ_API_KEY` is not configured, the extractor uses the local Ollama endpoint and the configured Ollama model, defaulting to `qwen3.5:4b`.
+The source code defaults GROQ_MODEL to openai/gpt-oss-20b. The deployed configuration described in the project notes uses Groq with openai/gpt-oss-120b, supplied through the GROQ_MODEL environment variable. If GROQ_API_KEY is not configured, the code attempts the local Ollama endpoint and defaults to qwen3.5:4b.
 
 ---
 
@@ -305,6 +313,30 @@ The current rules engine evaluates invoices in this order:
 The exact reason and individual check statuses are returned in the upload response. The order matters: evaluation stops when a rule produces an exception or rejection.
 
 ---
+
+## AI extraction and prompt design
+
+The LLM converts unstructured invoice text into structured fields: vendor name, invoice number, PO number, invoice date, due date, subtotal, tax, total amount, and currency. The prompt instructs the model to extract only information explicitly present, never invent missing values, format dates as YYYY-MM-DD, use numbers for monetary amounts, use null for unavailable optional fields, and return only a JSON object. The response is validated using the Pydantic InvoiceData schema. The extractor also attempts targeted label-based recovery for a missing PO number or due date from the original text.
+
+The Groq request uses JSON response mode and temperature 0. The model extracts candidate facts; it does not approve invoices. Python rules independently evaluate the extracted fields against database records.
+
+## Business scenarios and amount tolerance
+
+| Scenario | Expected outcome | Explanation |
+|---|---|---|
+| Known active vendor, approved PO, amount within tolerance | approved | Required checks pass. |
+| Vendor not found | manual_review | Vendor identity needs investigation. |
+| Vendor is inactive | rejected | Vendor is not eligible for processing. |
+| Duplicate invoice for the same vendor | rejected | Prevents the same liability from being processed twice. |
+| Missing PO number | manual_review | AP needs to investigate the missing reference. |
+| PO does not exist or belongs to another vendor | manual_review | Invoice cannot be matched to the supplied PO. |
+| PO is not approved | manual_review | Purchase authorisation needs investigation. |
+| Amount outside tolerance | manual_review | Amount discrepancy requires review. |
+| Scanned invoice | OCR runs before extraction | Final decision still depends on extracted fields and rules. |
+
+The current code in backend/services/po_matcher.py sets AMOUNT_TOLERANCE to 0.02 (2%). For a PO amount of ₹99,000, the permitted difference is ₹1,980 and the accepted range is ₹97,020 to ₹100,980. An invoice for ₹105,000 is outside this range and is sent to manual review. This is a configurable demonstration assumption, not a universal accounting standard.
+
+A duplicate example: if a vendor's invoice INV-001 is processed and then submitted again, InvoiceIQ checks the vendor and invoice-number combination. The repeat attempt is rejected rather than stored as another invoice, helping prevent duplicate liabilities.
 
 ## Getting started
 
@@ -678,6 +710,51 @@ Use a local database or disposable demo data for destructive tests.
 - [ ] The frontend build completes with `npm run build`.
 
 ---
+
+## Deployment architecture and public access
+
+The project notes describe a hosted architecture with a React/Vite frontend on Vercel and a FastAPI backend on Render. The backend Dockerfile installs Tesseract OCR, and the backend calls Groq for hosted LLM extraction. The browser sends API requests from the frontend to the backend.
+
+The project has also been operated through a Raspberry Pi server with a Cloudflare Tunnel URL. That arrangement is manually maintained: changes are pushed to GitHub, the server maintainer pulls the selected branch, updates the application, and restarts the services. A GitHub merge alone does not deploy changes. These are distinct deployment arrangements; confirm which one currently serves the public demo before sharing a link or recording. Public URLs are not hard-coded here because they must be verified from the live deployment configuration.
+
+For Render, the backend Dockerfile uses the platform-provided PORT variable and listens on 0.0.0.0. Configure FRONTEND_ORIGINS with the exact frontend origin and VITE_API_BASE_URL with the reachable backend base URL. SQLite data on an ephemeral/free hosting filesystem may disappear after a restart, redeploy, or instance replacement. Confirm persistent storage before relying on hosted demo records.
+
+| Component | Role |
+|---|---|
+| Vercel (hosted architecture option) | Serves the built React/Vite frontend |
+| Render (hosted architecture option) | Runs the FastAPI backend container |
+| Docker | Packages backend dependencies and Tesseract |
+| Groq | Runs the configured hosted extraction model |
+| Raspberry Pi + Cloudflare Tunnel | Alternative manually updated server arrangement used for demonstrations |
+
+## Demo preparation
+
+Prepare synthetic sample invoices and reset the demo database before recording. The essential scenarios are:
+1. **Valid invoice:** Known active vendor, approved PO, and amount within tolerance. Show extraction, passed checks, and approval.
+2. **Missing-PO invoice:** Leave the PO number absent. Show manual review rather than guessing.
+3. **Amount-mismatch invoice:** Use an amount outside the 2% tolerance and show the manual-review outcome.
+4. **Scanned invoice:** Use an image-based PDF to demonstrate Tesseract OCR before AI extraction.
+5. **Duplicate upload:** Upload an invoice, then submit the same vendor/invoice-number combination again to demonstrate duplicate rejection and audit history.
+
+### Suggested five-minute demonstration
+
+| Approx. time | Demonstration |
+|---|---|
+| 0:00–0:40 | Explain the AP problem and what InvoiceIQ automates. |
+| 0:40–1:20 | Show the dashboard and upload a valid invoice. |
+| 1:20–2:10 | Show extracted fields and deterministic validation checks. |
+| 2:10–3:00 | Upload a missing-PO or amount-mismatch invoice and resolve it through Manual Review. |
+| 3:00–3:40 | Upload a scanned invoice to demonstrate OCR fallback. |
+| 3:40–4:20 | Demonstrate duplicate detection and audit history. |
+| 4:20–5:00 | Summarise human review, traceability, and business value. |
+
+Immediately before recording, verify the public frontend URL, backend health endpoint, LLM availability, sample data, and that the demo database contains no unintended records. Use synthetic invoices rather than confidential financial documents.
+
+## Technical and business concepts to understand
+
+A project presenter should be able to explain: what Accounts Payable does; the difference between a vendor, invoice, and PO; why invoice-to-PO matching is required; how duplicate invoices create financial risk; why missing or inconsistent data requires manual review; why AI is used for extraction rather than final approval; why deterministic rules are used for financial decisions; what can go wrong with OCR or LLM extraction; and how database records and audit events provide traceability.
+
+The product story should be: AP problem → document extraction → deterministic validation → human review → audit traceability → operational outcome. InvoiceIQ aims to reduce repetitive manual checks, catch common exceptions earlier, and give AP teams better visibility. It does not initiate payments.
 
 ## Deployment notes
 
